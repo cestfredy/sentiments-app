@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+{% block title %}Importer un CSV{% endblock %}
+{% block content %}
+
+<div class="eyebrow">CU-02 · Import CSV en lot</div>
+<h1>Analysez tout un fichier d'un coup</h1>
+<p class="lead">Chargez un CSV contenant une colonne de texte (avis, commentaires, posts). Chaque ligne est analysée et un résumé statistique est généré.</p>
+
+<div class="panel">
+  <div class="dropzone" id="dropzone" onclick="document.getElementById('file-input').click()">
+    <div id="dz-text">Cliquez pour choisir un fichier CSV, ou glissez-le ici</div>
+    <input type="file" id="file-input" accept=".csv" style="display:none">
+  </div>
+
+  <div id="col-select-wrap" style="display:none; margin-top:18px;">
+    <div class="row">
+      <div class="field">
+        <label for="colonne">Colonne contenant le texte</label>
+        <select id="colonne"></select>
+      </div>
+      <div class="field">
+        <label for="langue-csv">Langue</label>
+        <select id="langue-csv">
+          <option value="auto">Détection automatique</option>
+          <option value="fr">Français</option>
+          <option value="en">Anglais</option>
+        </select>
+      </div>
+      <div class="field" style="flex:0;">
+        <button id="btn-lancer" onclick="lancerAnalyseCsv()">Lancer l'analyse</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="result" class="result-card">
+  <div class="stat-strip">
+    <div class="stat"><div class="num" id="s-total">0</div><div class="lbl">Lignes analysées</div></div>
+    <div class="stat"><div class="num" style="color:var(--positif)" id="s-pos">0</div><div class="lbl">Positif</div></div>
+    <div class="stat"><div class="num" style="color:var(--negatif)" id="s-neg">0</div><div class="lbl">Négatif</div></div>
+    <div class="stat"><div class="num" style="color:var(--neutre)" id="s-neu">0</div><div class="lbl">Neutre</div></div>
+  </div>
+  <div id="ignorees" class="meta-line"></div>
+
+  <div class="charts-grid">
+    <div class="chart-box">
+      <h3>Répartition globale</h3>
+      <canvas id="chart-pie"></canvas>
+    </div>
+    <div class="chart-box">
+      <h3>Nuage de mots (fréquence)</h3>
+      <div class="wordcloud" id="wordcloud"></div>
+    </div>
+  </div>
+
+  <div style="margin-top:20px; display:flex; justify-content:space-between; align-items:center;">
+    <span class="pill">Export disponible</span>
+    <button class="ghost" id="btn-export" onclick="exporter()">Exporter en CSV</button>
+  </div>
+
+  <table id="table-apercu">
+    <thead><tr><th>Texte</th><th>Sentiment</th><th>Confiance</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<script>
+let selectedFile = null;
+let currentAnalyseId = null;
+let pieChart;
+
+const dz = document.getElementById('dropzone');
+const input = document.getElementById('file-input');
+
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+dz.addEventListener('drop', e => {
+  e.preventDefault(); dz.classList.remove('drag');
+  if (e.dataTransfer.files.length) { selectedFile = e.dataTransfer.files[0]; onFileSelected(); }
+});
+input.addEventListener('change', () => {
+  if (input.files.length) { selectedFile = input.files[0]; onFileSelected(); }
+});
+
+async function onFileSelected() {
+  document.getElementById('dz-text').textContent = `Fichier sélectionné : ${selectedFile.name}`;
+  const fd = new FormData();
+  fd.append('fichier', selectedFile);
+  const res = await fetch('/api/csv/preview', { method: 'POST', body: fd });
+  const data = await res.json();
+  if (data.erreur) { alert(data.erreur); return; }
+
+  const sel = document.getElementById('colonne');
+  sel.innerHTML = data.colonnes.map(c => `<option value="${c}">${c}</option>`).join('');
+  document.getElementById('col-select-wrap').style.display = 'block';
+}
+
+async function lancerAnalyseCsv() {
+  const btn = document.getElementById('btn-lancer');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>Traitement...';
+
+  const fd = new FormData();
+  fd.append('fichier', selectedFile);
+  fd.append('colonne', document.getElementById('colonne').value);
+  fd.append('langue', document.getElementById('langue-csv').value);
+
+  try {
+    const res = await fetch('/api/analyze/csv', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (data.erreur) { alert(data.erreur); return; }
+    currentAnalyseId = data.analyse_id;
+    afficherResultatsCsv(data);
+  } catch (e) {
+    alert('Erreur : ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Lancer l'analyse";
+  }
+}
+
+function afficherResultatsCsv(data) {
+  const s = data.stats;
+  document.getElementById('s-total').textContent = s.total;
+  document.getElementById('s-pos').textContent = s.positif;
+  document.getElementById('s-neg').textContent = s.negatif;
+  document.getElementById('s-neu').textContent = s.neutre;
+  document.getElementById('ignorees').textContent =
+    data.lignes_ignorees ? `${data.lignes_ignorees} ligne(s) illisible(s) ignorée(s).` : '';
+
+  document.getElementById('result').classList.add('show');
+
+  const ctx = document.getElementById('chart-pie');
+  if (pieChart) pieChart.destroy();
+  pieChart = new Chart(ctx, {
+    type: 'doughnut',
+    data: {
+      labels: ['Positif', 'Négatif', 'Neutre'],
+      datasets: [{ data: [s.positif, s.negatif, s.neutre],
+        backgroundColor: ['#3ecf8e', '#ef5a5a', '#8b93a7'], borderWidth: 0 }]
+    },
+    options: { plugins: { legend: { labels: { color: '#e8e9ee' } } } }
+  });
+
+  // fetch word cloud data
+  fetch(`/api/visualize/${currentAnalyseId}`).then(r => r.json()).then(v => {
+    const wc = document.getElementById('wordcloud');
+    wc.innerHTML = v.top_mots.map(m =>
+      `<span class="word-chip" style="font-size:${10 + Math.min(m.freq,10)*1.5}px">${m.mot}</span>`
+    ).join('');
+  });
+
+  const tbody = document.querySelector('#table-apercu tbody');
+  tbody.innerHTML = data.resultats.slice(0, 15).map(r => `
+    <tr>
+      <td>${r.texte}</td>
+      <td><span class="dot ${r.label}" style="display:inline-block"></span> ${r.label}</td>
+      <td>${r.score_confiance}%</td>
+    </tr>`).join('');
+}
+
+function exporter() {
+  if (!currentAnalyseId) return;
+  window.location.href = `/api/export?analyse_id=${currentAnalyseId}`;
+}
+</script>
+{% endblock %}

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Historique{% endblock %}
+{% block content %}
+
+<div class="eyebrow">CU-05 · Historique des analyses</div>
+<h1>Vos analyses passées</h1>
+<p class="lead">Consultez, filtrez et supprimez vos analyses précédentes.</p>
+
+<div id="list"></div>
+
+<script>
+async function charger() {
+  const res = await fetch('/api/history');
+  const items = await res.json();
+  const list = document.getElementById('list');
+
+  if (!items.length) {
+    list.innerHTML = `<div class="empty-state">Aucune analyse pour le moment.<br>Rendez-vous sur « Analyser » ou « Import CSV » pour commencer.</div>`;
+    return;
+  }
+
+  list.innerHTML = items.map(a => `
+    <div class="history-item">
+      <div>
+        <div><strong>${a.source_type === 'csv' ? '📄 Import CSV' : '✍️ Texte libre'}</strong> — ${a.texte_apercu || ''}</div>
+        <div class="history-meta">
+          ${new Date(a.created_at).toLocaleString('fr-FR')} ·
+          ${a.nb_resultats} résultat(s) ·
+          <span style="color:var(--positif)">${a.nb_pos||0} pos</span> /
+          <span style="color:var(--negatif)">${a.nb_neg||0} neg</span> /
+          <span style="color:var(--neutre)">${a.nb_neu||0} neu</span>
+        </div>
+      </div>
+      <div style="display:flex; gap:8px;">
+        ${a.source_type === 'csv' ? `<button class="ghost" onclick="exporter(${a.id})">Exporter</button>` : ''}
+        <button class="ghost" onclick="supprimer(${a.id})">Supprimer</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function exporter(id) {
+  window.location.href = `/api/export?analyse_id=${id}`;
+}
+
+async function supprimer(id) {
+  if (!confirm('Supprimer cette analyse ?')) return;
+  await fetch(`/api/history/${id}`, { method: 'DELETE' });
+  charger();
+}
+
+charger();
+</script>
+{% endblock %}
