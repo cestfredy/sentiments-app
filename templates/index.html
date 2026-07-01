@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}Analyser un texte{% endblock %}
+{% block content %}
+
+<div class="eyebrow">CU-01 · Analyse texte libre</div>
+<h1>Qu'est-ce que ce texte exprime ?</h1>
+<p class="lead">Collez un commentaire, un post ou une phrase issue des réseaux sociaux. Le moteur détermine s'il est positif, négatif ou neutre — avec un score de confiance.</p>
+
+<div class="panel">
+  <div class="field">
+    <label for="texte">Texte à analyser</label>
+    <textarea id="texte" rows="5" placeholder="Ex : J'ai adoré ce produit, livraison rapide et service impeccable !"></textarea>
+  </div>
+  <div class="row">
+    <div class="field">
+      <label for="langue">Langue</label>
+      <select id="langue">
+        <option value="auto">Détection automatique</option>
+        <option value="fr">Français</option>
+        <option value="en">Anglais</option>
+      </select>
+    </div>
+    <div class="field" style="flex: 0;">
+      <button id="btn-analyser" onclick="analyserTexte()">Analyser</button>
+    </div>
+  </div>
+</div>
+
+<div id="result" class="result-card">
+  <div id="badge" class="sentiment-badge"><span class="dot"></span><span id="label-text"></span></div>
+  <div class="meta-line" id="meta-line"></div>
+  <div id="avertissement"></div>
+
+  <div class="charts-grid">
+    <div class="chart-box">
+      <h3>Répartition</h3>
+      <canvas id="chart-pie"></canvas>
+    </div>
+    <div class="chart-box">
+      <h3>Score de confiance</h3>
+      <canvas id="chart-bar"></canvas>
+    </div>
+  </div>
+
+  <div class="warning-box" style="margin-top:20px; background: rgba(139,147,167,0.1); border-color: var(--border); color: var(--text-dim);">
+    Export non disponible pour une analyse de texte libre — utilisez l'import CSV pour exporter des résultats en lot.
+  </div>
+</div>
+
+<script>
+let pieChart, barChart;
+
+async function analyserTexte() {
+  const texte = document.getElementById('texte').value.trim();
+  const langue = document.getElementById('langue').value;
+  const btn = document.getElementById('btn-analyser');
+
+  if (!texte) { alert('Merci de saisir un texte.'); return; }
+
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>Analyse...';
+
+  try {
+    const res = await fetch('/api/analyze/text', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({texte, langue})
+    });
+    const data = await res.json();
+    if (data.erreur) { alert(data.erreur); return; }
+
+    afficherResultat(data);
+  } catch (e) {
+    alert('Erreur réseau : ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Analyser';
+  }
+}
+
+function afficherResultat(data) {
+  const r = data.resultat;
+  const card = document.getElementById('result');
+  const badge = document.getElementById('badge');
+  badge.className = 'sentiment-badge ' + r.label;
+  document.querySelector('.dot').className = 'dot ' + r.label;
+  document.getElementById('label-text').textContent = r.label;
+  document.getElementById('meta-line').textContent =
+    `Confiance : ${r.score_confiance}% · Modèle : ${r.modele} · Langue : ${r.langue}`;
+
+  const av = document.getElementById('avertissement');
+  av.innerHTML = data.avertissement
+    ? `<div class="warning-box">${data.avertissement}</div>` : '';
+
+  card.classList.add('show');
+
+  const ctx1 = document.getElementById('chart-pie');
+  if (pieChart) pieChart.destroy();
+  pieChart = new Chart(ctx1, {
+    type: 'doughnut',
+    data: {
+      labels: ['Positif', 'Négatif', 'Neutre'],
+      datasets: [{
+        data: [r.score_pos, r.score_neg, r.score_neutre],
+        backgroundColor: ['#3ecf8e', '#ef5a5a', '#8b93a7'],
+        borderWidth: 0
+      }]
+    },
+    options: { plugins: { legend: { labels: { color: '#e8e9ee' } } } }
+  });
+
+  const ctx2 = document.getElementById('chart-bar');
+  if (barChart) barChart.destroy();
+  barChart = new Chart(ctx2, {
+    type: 'bar',
+    data: {
+      labels: ['Confiance'],
+      datasets: [{
+        label: '%',
+        data: [r.score_confiance],
+        backgroundColor: '#f5a623'
+      }]
+    },
+    options: {
+      scales: {
+        y: { beginAtZero: true, max: 100, ticks: { color: '#8b93a7' } },
+        x: { ticks: { color: '#8b93a7' } }
+      },
+      plugins: { legend: { display: false } }
+    }
+  });
+}
+</script>
+{% endblock %}
